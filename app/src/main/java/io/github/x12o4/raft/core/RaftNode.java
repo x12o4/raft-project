@@ -4,26 +4,43 @@ import io.github.x12o4.raft.rpc.RequestVoteRequest;
 import io.github.x12o4.raft.rpc.RequestVoteResponse;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
+
 import io.github.x12o4.raft.transport.Transport;
+import java.util.function.IntSupplier;
+
 
 public class RaftNode {
     private final String nodeId;
     private final Set<String> votesReceived = new HashSet<>();
     private final Set<String> peerIds;
     private int currentTerm;
+    private final IntSupplier electionTimeout;
     private String votedFor; // corresponds to the nodeId of a candidate that received this node's vote in
-                             // the current term
     private Role currentRole;
     private final Transport transport;
+    private int target;
+    private int elapsedCount;
+    public static final int MIN_ELECTION_TIMEOUT = 150; 
+    public static final int MAX_ELECTION_TIMEOUT = 300; 
     
+
+    public RaftNode(String nodeId, Set<String> peerIds, Transport transport, IntSupplier electionTimeout) {
+    this.nodeId = nodeId;
+    this.peerIds = new HashSet<>(peerIds);
+    this.transport = transport;
+    this.electionTimeout = electionTimeout;   // must come BEFORE the timer call below
+    this.currentTerm = 0;
+    this.votedFor = null;
+    this.currentRole = Role.FOLLOWER;
+    newTargetandResetCounter();
+}
+
     public RaftNode(String nodeId, Set<String> peerIds, Transport transport) {
-        this.nodeId = nodeId;
-        this.peerIds = new HashSet<>(peerIds);
-        this.transport = transport;
-        this.currentTerm = 0;
-        this.votedFor = null;
-        this.currentRole = Role.FOLLOWER;
+        this(nodeId, peerIds, transport,
+                () -> ThreadLocalRandom.current().nextInt(MIN_ELECTION_TIMEOUT, MAX_ELECTION_TIMEOUT));
     }
+
     public RaftNode(String nodeId, Set<String> peerIds) {
         this(nodeId, peerIds, (peerId, request) -> {});
     }
@@ -95,6 +112,7 @@ public class RaftNode {
         boolean canVote = votedFor == null || votedFor.equals(request.candidateId());
         if (canVote && isCandidateLogUpToDate(request)) {
             votedFor = request.candidateId();
+            newTargetandResetCounter();
             return new RequestVoteResponse(currentTerm, true);
         }
         return new RequestVoteResponse(currentTerm, false);
@@ -122,5 +140,27 @@ public class RaftNode {
     }
     private boolean isCandidateLogUpToDate(RequestVoteRequest request) {
         return true;
+    }
+
+    private void newTargetandResetCounter() {
+        target = electionTimeout.getAsInt();
+        elapsedCount = 0;
+    }
+
+    private void startElection() {
+        becomeCandidate();
+        newTargetandResetCounter();
+        for (String peerId : peerIds) {
+            RequestVoteRequest request = new RequestVoteRequest(currentTerm, nodeId, 0, 0);
+            transport.sendRequestVote(peerId, request);
+        }
+    }
+
+    public void tick() {
+        if(currentRole == Role.LEADER) return;
+        elapsedCount++;
+        if(elapsedCount >= target) {
+            startElection();
+        }
     }
 }

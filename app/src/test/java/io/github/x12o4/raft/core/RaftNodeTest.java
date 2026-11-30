@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import io.github.x12o4.raft.rpc.RequestVoteRequest;
 import io.github.x12o4.raft.rpc.RequestVoteResponse;
+import io.github.x12o4.raft.transport.FakeTransport;
+
+import java.util.HashSet;
 import java.util.Set;
 
 
@@ -260,4 +263,96 @@ class RaftNodeTest {
         node1.handleRequestVoteResponse(higherTermResponse, "def");
         assertEquals(Role.FOLLOWER, node1.getCurrentRole());
     }
+
+    private static void tick(RaftNode node, int times) {
+    for (int i = 0; i < times; i++) {
+        node.tick();
+    }
+}
+
+    @Test
+    void noElectionBeforeTimeout() {
+        FakeTransport transport = new FakeTransport();
+        RaftNode node = new RaftNode("abc", Set.of("def", "ghi"), transport, () -> 5);
+
+        tick(node, 4);
+
+        assertEquals(Role.FOLLOWER, node.getCurrentRole());
+        assertEquals(0, node.getCurrentTerm());
+        assertTrue(transport.sentRequests.isEmpty());
+    }
+
+    @Test
+    void electionStartsOnTimeoutAndAsksEveryPeer() {
+        FakeTransport transport = new FakeTransport();
+        RaftNode node = new RaftNode("abc", Set.of("def", "ghi"), transport, () -> 5);
+
+        tick(node, 5);
+
+        assertEquals(Role.CANDIDATE, node.getCurrentRole());
+        assertEquals(1, node.getCurrentTerm());
+        assertEquals(2, transport.sentRequests.size());
+
+        Set<String> recipients = new HashSet<>();
+        for (FakeTransport.SentRequest sent : transport.sentRequests) {
+            recipients.add(sent.peerId());
+            assertEquals(new RequestVoteRequest(1, "abc", 0, 0), sent.request());
+        }
+        assertEquals(Set.of("def", "ghi"), recipients);
+    }
+
+    @Test
+    void leaderNeverStartsAnElectionOnTick() {
+        FakeTransport transport = new FakeTransport();
+        RaftNode node = new RaftNode("abc", Set.of("def", "ghi"), transport, () -> 5);
+        node.becomeCandidate();
+        node.becomeLeader();
+
+        tick(node, 50);
+
+        assertEquals(Role.LEADER, node.getCurrentRole());
+        assertEquals(1, node.getCurrentTerm());
+        assertTrue(transport.sentRequests.isEmpty());
+    }
+
+    @Test
+    void grantingAVoteResetsTheElectionTimer() {
+        FakeTransport transport = new FakeTransport();
+        RaftNode node = new RaftNode("abc", Set.of("def", "ghi"), transport, () -> 5);
+
+        tick(node, 4);
+        assertTrue(node.handleRequestVote(new RequestVoteRequest(1, "def", 0, 0)).voteGranted());
+
+        tick(node, 4); // 4 ticks since the grant, so no election yet
+        assertEquals(Role.FOLLOWER, node.getCurrentRole());
+        assertTrue(transport.sentRequests.isEmpty());
+
+        tick(node, 1); // 5th tick since the grant
+        assertEquals(Role.CANDIDATE, node.getCurrentRole());
+        assertEquals(2, node.getCurrentTerm());
+    }
+
+    @Test
+    void candidateStartsNewElectionAfterAnotherTimeout() {
+        FakeTransport transport = new FakeTransport();
+        RaftNode node = new RaftNode("abc", Set.of("def", "ghi"), transport, () -> 5);
+
+        tick(node, 5);
+        assertEquals(1, node.getCurrentTerm());
+        assertEquals(2, transport.sentRequests.size());
+
+        tick(node, 4); // not yet
+        assertEquals(1, node.getCurrentTerm());
+        assertEquals(2, transport.sentRequests.size());
+
+        tick(node, 1); // second timeout
+        assertEquals(Role.CANDIDATE, node.getCurrentRole());
+        assertEquals(2, node.getCurrentTerm());
+        assertEquals(4, transport.sentRequests.size());
+        for (FakeTransport.SentRequest sent : transport.sentRequests.subList(2, 4)) {
+            assertEquals(2, sent.request().term());
+        }
+    }
+
+
 }
