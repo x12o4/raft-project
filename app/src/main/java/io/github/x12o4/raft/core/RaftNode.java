@@ -4,6 +4,7 @@ import io.github.x12o4.raft.rpc.RequestVoteRequest;
 import io.github.x12o4.raft.rpc.RequestVoteResponse;
 import java.util.HashSet;
 import java.util.Set;
+import io.github.x12o4.raft.transport.Transport;
 
 public class RaftNode {
     private final String nodeId;
@@ -13,13 +14,18 @@ public class RaftNode {
     private String votedFor; // corresponds to the nodeId of a candidate that received this node's vote in
                              // the current term
     private Role currentRole;
-
-    public RaftNode(String nodeId, Set<String> peerIds) {
+    private final Transport transport;
+    
+    public RaftNode(String nodeId, Set<String> peerIds, Transport transport) {
         this.nodeId = nodeId;
         this.peerIds = new HashSet<>(peerIds);
+        this.transport = transport;
         this.currentTerm = 0;
         this.votedFor = null;
         this.currentRole = Role.FOLLOWER;
+    }
+    public RaftNode(String nodeId, Set<String> peerIds) {
+        this(nodeId, peerIds, (peerId, request) -> {});
     }
 
     public RaftNode(String nodeId) {
