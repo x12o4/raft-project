@@ -219,4 +219,45 @@ class RaftNodeTest {
         assertEquals(Role.FOLLOWER, node1.getCurrentRole());
         assertNull(node1.getVotedFor());
     }
+
+    @Test
+    void lowerTermResponseIsIgnored() {
+        RaftNode node1 = new RaftNode("abc", Set.of("def", "ghi"));
+        assertTrue(node1.becomeCandidate());
+        RequestVoteResponse lowerTermResponse = new RequestVoteResponse(node1.getCurrentTerm() - 1, true);
+        node1.handleRequestVoteResponse(lowerTermResponse, "def");
+        assertEquals(Role.CANDIDATE, node1.getCurrentRole());
+    }
+
+    @Test 
+    void fiveClusterSameVoter() {
+        RaftNode node1 = new RaftNode("abc", Set.of("def", "ghi", "jkl", "mno"));
+        RaftNode node2 = new RaftNode("def", Set.of("abc", "ghi", "jkl", "mno"));
+        RaftNode node4 = new RaftNode("jkl", Set.of("abc", "def", "ghi", "mno"));
+        RaftNode node5 = new RaftNode("mno", Set.of("abc", "def", "ghi", "jkl"));
+
+        assertTrue(node1.becomeCandidate());
+        RequestVoteResponse response2 = node2.handleRequestVote(new RequestVoteRequest(node1.getCurrentTerm(), node1.getNodeId(), 0, 0));
+        node1.handleRequestVoteResponse(response2, "def");
+        assertEquals(Role.CANDIDATE, node1.getCurrentRole());
+        node1.handleRequestVoteResponse(response2, "def");
+        assertEquals(Role.CANDIDATE, node1.getCurrentRole());
+        RequestVoteResponse response4 = node4.handleRequestVote(new RequestVoteRequest(node1.getCurrentTerm(), node1.getNodeId(), 0, 0));
+        node1.handleRequestVoteResponse(response4, "jkl");
+        assertEquals(Role.LEADER, node1.getCurrentRole());
+        RequestVoteResponse response5 = node5.handleRequestVote(new RequestVoteRequest(node1.getCurrentTerm(), node1.getNodeId(), 0, 0));
+        node1.handleRequestVoteResponse(response5, "mno");
+        assertEquals(Role.LEADER, node1.getCurrentRole());
+    }
+
+    @Test
+    void leaderStepsDownOnHigherTermResponse() {
+        RaftNode node1 = new RaftNode("abc", Set.of("def", "ghi"));
+        node1.becomeCandidate();
+        node1.becomeLeader();
+        assertEquals(Role.LEADER, node1.getCurrentRole());
+        RequestVoteResponse higherTermResponse = new RequestVoteResponse(node1.getCurrentTerm() + 1, false);
+        node1.handleRequestVoteResponse(higherTermResponse, "def");
+        assertEquals(Role.FOLLOWER, node1.getCurrentRole());
+    }
 }
