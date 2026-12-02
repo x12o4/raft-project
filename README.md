@@ -13,7 +13,7 @@ A from-scratch implementation of the [Raft consensus algorithm](https://raft.git
 ## Roadmap
 
 - [x] Node state and role transitions (follower, candidate, leader)
-- [ ] Leader election (`RequestVote`, randomised election timeouts, heartbeats)
+- [x] Leader election (`RequestVote`, randomised election timeouts, heartbeats)
 - [ ] Log replication (`AppendEntries`, commit index, applying entries)
 - [ ] Persistence (`currentTerm`, `votedFor`, `log`) and crash recovery
 - [ ] Replicated key-value store with a client
